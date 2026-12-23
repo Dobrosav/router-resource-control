@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.HashSet;
 
 import org.junit.jupiter.api.Test;
+import org.snmp4j.mp.SnmpConstants;
 
 class SnmpConfigTest {
 
@@ -40,6 +41,7 @@ class SnmpConfigTest {
     @Test
     void defaults() {
         assertEquals(161, SnmpConfig.getDefaultPort());
+        assertEquals(SnmpConstants.version2c, SnmpConfig.DEFAULT_VERSION);
         assertTrue(SnmpConfig.getDefaultRefreshInterval() > 0);
     }
 }

@@ -1,17 +1,34 @@
 package router.monitor;
 
-import com.ireasoning.protocol.snmp.*;
 import java.io.IOException;
 import java.util.Random;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+import org.snmp4j.CommunityTarget;
+import org.snmp4j.PDU;
+import org.snmp4j.Snmp;
+import org.snmp4j.TransportMapping;
+import org.snmp4j.event.ResponseEvent;
+import org.snmp4j.mp.SnmpConstants;
+import org.snmp4j.smi.Address;
+import org.snmp4j.smi.GenericAddress;
+import org.snmp4j.smi.OID;
+import org.snmp4j.smi.OctetString;
+import org.snmp4j.smi.UdpAddress;
+import org.snmp4j.smi.VariableBinding;
+import org.snmp4j.transport.DefaultUdpTransportMapping;
 
 /**
- * Encapsulates SNMP client operations for router monitoring.
- * Handles connection, get requests, and parsing of SNMP responses.
+ * Encapsulates SNMP client operations for router monitoring using SNMP4J.
+ * Handles connection, GET requests, and parsing of SNMP responses.
  * Supports mock/simulation mode for testing without a real SNMP router.
  */
 public class SnmpClient implements AutoCloseable {
-    private final SnmpTarget target;
-    private final SnmpSession session;
+    private static final Logger LOG = Logger.getLogger(SnmpClient.class.getName());
+
+    private final CommunityTarget<Address> target;
+    private Snmp snmp;
 
     // Mock mode simulation
     private static boolean mockMode = false;
@@ -37,22 +54,42 @@ public class SnmpClient implements AutoCloseable {
     /**
      * Creates an SNMP client for the given target.
      *
-     * @param ip      Router IP address
+     * @param ip        Router IP address
      * @param community SNMP community string
-     * @param port    SNMP port (default 161)
-     * @param version SNMP version (SnmpConst.SNMPV1, SNMPV2, SNMPV3)
-     * @throws IOException if session creation fails
+     * @param port      SNMP port (default 161)
+     * @param version   SNMP version (SnmpConstants.version1, version2c, version3)
+     * @throws IOException if target address is invalid or transport initialization fails
      */
     public SnmpClient(String ip, String community, int port, int version) throws IOException {
-        this.target = new SnmpTarget(ip, port, community, community, version);
-        this.session = new SnmpSession(target);
+        Address targetAddress = GenericAddress.parse("udp:" + ip + "/" + port);
+        if (targetAddress == null) {
+            throw new IOException("Invalid SNMP target address: " + ip + ":" + port);
+        }
+        this.target = new CommunityTarget<>();
+        this.target.setCommunity(new OctetString(community));
+        this.target.setAddress(targetAddress);
+        this.target.setRetries(2);
+        this.target.setTimeout(1500);
+        this.target.setVersion(version);
+
+        if (!mockMode) {
+            ensureSession();
+        }
     }
 
     /**
-     * Default constructor using default community "si2019", port 161, version SNMPv2.
+     * Default constructor using default community "si2019", port 161, version SNMPv2c.
      */
     public SnmpClient(String ip) throws IOException {
-        this(ip, "si2019", 161, SnmpConst.SNMPV2);
+        this(ip, "si2019", SnmpConfig.DEFAULT_PORT, SnmpConfig.DEFAULT_VERSION);
+    }
+
+    private void ensureSession() throws IOException {
+        if (this.snmp == null) {
+            TransportMapping<UdpAddress> transport = new DefaultUdpTransportMapping();
+            this.snmp = new Snmp(transport);
+            transport.listen();
+        }
     }
 
     /**
@@ -76,7 +113,7 @@ public class SnmpClient implements AutoCloseable {
     }
 
     /**
-     * Performs a SNMP GET request for the given OID and returns the raw response string.
+     * Performs an SNMP GET request for the given OID and returns the value string.
      * In mock mode, returns a simulated response string.
      */
     public String getOid(String oid) throws IOException {
@@ -85,15 +122,32 @@ public class SnmpClient implements AutoCloseable {
                 "\n1.3.6.1.2.1.25.3.2.1.5.%d\nSTRING: simulated_value_for_%s",
                 random.nextInt(10) + 1, oid.substring(oid.length() - 3));
         }
-        SnmpPdu pdu = session.snmpGetRequest(oid);
-        return pdu.toString();
+        ensureSession();
+        PDU pdu = new PDU();
+        pdu.add(new VariableBinding(new OID(oid)));
+        pdu.setType(PDU.GET);
+
+        ResponseEvent<Address> event = snmp.get(pdu, target);
+        if (event == null || event.getResponse() == null) {
+            throw new IOException("SNMP request timed out for OID: " + oid);
+        }
+        PDU response = event.getResponse();
+        if (response.getErrorStatus() != PDU.noError) {
+            throw new IOException("SNMP error for OID " + oid + ": " + response.getErrorStatusText());
+        }
+        VariableBinding vb = response.get(0);
+        if (vb == null || vb.isException()) {
+            throw new IOException("SNMP variable error for OID " + oid + ": "
+                    + (vb != null ? vb.toValueString() : "empty response"));
+        }
+        return vb.toValueString();
     }
 
     /**
-     * Extract CPU utilization percentage from a SNMP GET response for CPU OIDs.
+     * Extract CPU utilization percentage from an SNMP GET response value.
      * In mock mode, returns a simulated utilization value with gradual fluctuations.
      */
-    public int extractCpuUtilization(String pduOutput) {
+    public int extractCpuUtilization(String value) {
         if (mockMode) {
             // Gradual fluctuation: move +/- 0-5% from current value, with occasional larger swings
             int change = random.nextInt(11) - 5; // -5 to +5
@@ -105,36 +159,28 @@ public class SnmpClient implements AutoCloseable {
             cpu5secValue = Math.max(15, Math.min(85, cpu5secValue));
             return cpu5secValue;
         }
-        String[] lines = pduOutput.split("\n");
-        if (lines.length > 2) {
-            String[] parts = lines[2].split(": ");
-            if (parts.length > 1) {
-                try {
-                    return Integer.parseInt(parts[1]);
-                } catch (NumberFormatException e) {
-                    return 0;
-                }
-            }
+        if (value == null) {
+            return 0;
         }
-        return 0;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /**
-     * Extract a string value from a SNMP GET response.
+     * Extract a string value from an SNMP GET response value.
      * In mock mode, returns a simulated string value.
      */
-    public String extractStringValue(String pduOutput) {
+    public String extractStringValue(String value) {
         if (mockMode) {
-            return String.format("Pool-%s-Name", pduOutput.endsWith("2") ? "2" : "1");
+            return String.format("Pool-%s-Name", value != null && value.endsWith("2") ? "2" : "1");
         }
-        String[] lines = pduOutput.split("\n");
-        if (lines.length > 2) {
-            String[] parts = lines[2].split(": ");
-            if (parts.length > 1) {
-                return parts[1];
-            }
+        if (value == null || value.isBlank()) {
+            return "0";
         }
-        return "0";
+        return value.trim();
     }
 
     /**
@@ -154,8 +200,8 @@ public class SnmpClient implements AutoCloseable {
             }
             return cpu5secValue;
         }
-        String pduOutput = getOid(SnmpConfig.getOid5sec());
-        return extractCpuUtilization(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOid5sec());
+        return extractCpuUtilization(rawValue);
     }
 
     /**
@@ -172,8 +218,8 @@ public class SnmpClient implements AutoCloseable {
             }
             return cpu1minValue;
         }
-        String pduOutput = getOid(SnmpConfig.getOid1min());
-        return extractCpuUtilization(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOid1min());
+        return extractCpuUtilization(rawValue);
     }
 
     /**
@@ -190,8 +236,8 @@ public class SnmpClient implements AutoCloseable {
             }
             return cpu5minValue;
         }
-        String pduOutput = getOid(SnmpConfig.getOid5min());
-        return extractCpuUtilization(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOid5min());
+        return extractCpuUtilization(rawValue);
     }
 
     /**
@@ -202,8 +248,8 @@ public class SnmpClient implements AutoCloseable {
         if (mockMode) {
             return "pool-1";
         }
-        String pduOutput = getOid(SnmpConfig.getOidname());
-        return extractStringValue(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOidname());
+        return extractStringValue(rawValue);
     }
 
     /**
@@ -217,8 +263,8 @@ public class SnmpClient implements AutoCloseable {
             memoryUsedValue = Math.max(10, Math.min(90, memoryUsedValue));
             return String.valueOf(memoryUsedValue);
         }
-        String pduOutput = getOid(SnmpConfig.getOidused());
-        return extractStringValue(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOidused());
+        return extractStringValue(rawValue);
     }
 
     /**
@@ -230,8 +276,8 @@ public class SnmpClient implements AutoCloseable {
             memoryFreeValue = 100 - memoryUsedValue;
             return String.valueOf(memoryFreeValue);
         }
-        String pduOutput = getOid(SnmpConfig.getOidfree());
-        return extractStringValue(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOidfree());
+        return extractStringValue(rawValue);
     }
 
     /**
@@ -242,8 +288,8 @@ public class SnmpClient implements AutoCloseable {
         if (mockMode) {
             return "pool-2";
         }
-        String pduOutput = getOid(SnmpConfig.getOidname2());
-        return extractStringValue(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOidname2());
+        return extractStringValue(rawValue);
     }
 
     /**
@@ -256,8 +302,8 @@ public class SnmpClient implements AutoCloseable {
             memoryUsed2Value = Math.max(10, Math.min(90, memoryUsed2Value));
             return String.valueOf(memoryUsed2Value);
         }
-        String pduOutput = getOid(SnmpConfig.getOidused2());
-        return extractStringValue(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOidused2());
+        return extractStringValue(rawValue);
     }
 
     /**
@@ -269,14 +315,20 @@ public class SnmpClient implements AutoCloseable {
             memoryFree2Value = 100 - memoryUsed2Value;
             return String.valueOf(memoryFree2Value);
         }
-        String pduOutput = getOid(SnmpConfig.getOidfree2());
-        return extractStringValue(pduOutput);
+        String rawValue = getOid(SnmpConfig.getOidfree2());
+        return extractStringValue(rawValue);
     }
 
     @Override
     public void close() {
-        if (session != null) {
-            session.close();
+        if (snmp != null) {
+            try {
+                snmp.close();
+            } catch (IOException e) {
+                LOG.log(Level.WARNING, "Error closing SNMP session", e);
+            } finally {
+                snmp = null;
+            }
         }
     }
 }
