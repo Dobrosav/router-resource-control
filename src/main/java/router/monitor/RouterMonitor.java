@@ -88,6 +88,16 @@ public class RouterMonitor {
      * Sets global mock mode flag if snmp.mock=true.
      */
     private static void loadConfig() {
+        loadConfig(new File("config.properties"));
+    }
+
+    /**
+     * Loads the bundled config, applies overrides from {@code external} (if it exists)
+     * and sets mock mode accordingly. Package-private for testing.
+     *
+     * @return the merged properties (empty if no config was found)
+     */
+    static Properties loadConfig(File external) {
         Properties props = new Properties();
         try (InputStream in = RouterMonitor.class.getResourceAsStream("/config.properties")) {
             if (in != null) {
@@ -96,8 +106,7 @@ public class RouterMonitor {
         } catch (IOException e) {
             LOG.log(Level.WARNING, "Could not read bundled config.properties", e);
         }
-        File external = new File("config.properties");
-        if (external.isFile()) {
+        if (external != null && external.isFile()) {
             try (FileInputStream fis = new FileInputStream(external)) {
                 props.load(fis);
                 LOG.info("Loaded overrides from " + external.getAbsolutePath());
@@ -108,18 +117,17 @@ public class RouterMonitor {
         if (props.isEmpty()) {
             // no config found, use defaults (mock mode off)
             LOG.warning("No config.properties found, using default SNMP mode");
-            return;
+            return props;
         }
-        {
-            String mockMode = props.getProperty("snmp.mock");
-            if ("true".equalsIgnoreCase(mockMode)) {
-                SnmpClient.setMockMode(true);
-                LOG.info("Mock mode enabled from config.properties");
-            } else {
-                SnmpClient.setMockMode(false);
-                LOG.info("Mock mode disabled from config.properties");
-            }
+        String mockMode = props.getProperty("snmp.mock");
+        if ("true".equalsIgnoreCase(mockMode != null ? mockMode.trim() : null)) {
+            SnmpClient.setMockMode(true);
+            LOG.info("Mock mode enabled from config.properties");
+        } else {
+            SnmpClient.setMockMode(false);
+            LOG.info("Mock mode disabled from config.properties");
         }
+        return props;
     }
 
     public void showFrame() {
