@@ -26,3 +26,9 @@ dist/
 
 # JAR files
 *.jar
+!repo/**/*.jar
+
+# Eclipse files (project is imported as Maven project)
+.classpath
+.project
+.settings/

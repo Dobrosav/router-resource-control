@@ -21,17 +21,23 @@
         <snmp.mock>true</snmp.mock>
     </properties>
 
+    <repositories>
+        <repository>
+            <id>project-local</id>
+            <url>file://${project.basedir}/repo</url>
+        </repository>
+    </repositories>
+
     <dependencies>
-        <!-- SNMP library (system dependency - place jar in local repo or use system scope) -->
+        <!-- SNMP library (served from the in-project repo/ folder so it gets shaded into the jar) -->
         <dependency>
             <groupId>com.ireasoning</groupId>
             <artifactId>ireasoning-snmp</artifactId>
             <version>1.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/lib/ireasoningsnmp.jar</systemPath>
         </dependency>
 
         <!-- JFreeChart for charts -->
+        <!-- Available in Maven local repo: /home/user/.m2/repository/org/jfree/jfreechart/1.0.19/jfreechart-1.0.19.jar -->
         <dependency>
             <groupId>org.jfree</groupId>
             <artifactId>jfreechart</artifactId>
@@ -45,6 +51,7 @@
     </dependencies>
 
     <build>
+        <sourceDirectory>src/main/java</sourceDirectory>
         <plugins>
             <!-- Maven Compiler Plugin -->
             <plugin>
