@@ -4,7 +4,7 @@
 		<attributes>
 			<attribute name="module" value="true"/>
 		</attributes>
-	</classpathentry>
+	</<classpathentry>
 	<classpathentry kind="src" path="src"/>
 	<classpathentry exported="true" kind="lib" path="/home/korisnik/Desktop/ireasoningsnmp.jar"/>
 	<classpathentry exported="true" kind="lib" path="/home/korisnik/Desktop/jfreechart-1.0.19/lib/jfreechart-1.0.19-swt.jar"/>

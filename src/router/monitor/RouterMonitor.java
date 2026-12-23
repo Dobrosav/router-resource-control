@@ -2,6 +2,9 @@ package router.monitor;
 
 import com.ireasoning.protocol.snmp.*;
 import java.awt.EventQueue;
+import java.awt.Font;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import javax.swing.JFrame;
 import javax.swing.JTextField;
@@ -12,8 +15,7 @@ import java.awt.Label;
 import javax.swing.JButton;
 import java.awt.event.ActionListener;
 import java.io.IOException;
-import java.nio.charset.Charset;
-import java.awt.event.ActionEvent;
+import javax.swing.SwingUtilities;
 import javax.swing.JTable;
 import javax.swing.JProgressBar;
 import javax.swing.SwingConstants;
@@ -30,6 +32,8 @@ import org.jfree.data.xy.XYSeriesCollection;
 import javax.swing.JTree;
 
 public class RouterMonitor {
+    private static final Logger LOG = Logger.getLogger(RouterMonitor.class.getName());
+
     // Refresh interval in seconds
     private int refreshInterval = 5;
 
@@ -58,12 +62,14 @@ public class RouterMonitor {
     private int timeCounter = 0;
 
     public static void main(String[] args) {
+        // Run UI creation on the Event Dispatch Thread
         EventQueue.invokeLater(() -> {
             try {
                 RouterMonitor monitor = new RouterMonitor();
                 monitor.showFrame();
             } catch (Exception e) {
-                e.printStackTrace();
+                LOG.log(Level.SEVERE, "Failed to start RouterMonitor", e);
+                // Show error dialog could go here
             }
         });
     }
@@ -170,17 +176,21 @@ public class RouterMonitor {
             if (refreshInterval < 1) refreshInterval = 1;
         } catch (NumberFormatException e) {
             refreshInterval = 5;
+            showError("Invalid interval, using default: 5s");
         }
 
         if (ip.isEmpty()) {
             ip = "192.168.1.1"; // default for demo
+            showError("No IP address set, using default");
         }
 
         // Create SNMP client
         try {
             snmpClient = new SnmpClient(ip);
+            LOG.info("SNMP client created for IP: " + ip);
         } catch (IOException e) {
-            e.printStackTrace();
+            LOG.log(Level.SEVERE, "Failed to create SNMP client for IP: " + ip, e);
+            showError("Cannot connect to SNMP device: " + e.getMessage());
             return;
         }
 
@@ -189,11 +199,19 @@ public class RouterMonitor {
             try {
                 monitoringLoop();
             } catch (IOException ex) {
-                ex.printStackTrace();
-                // Update UI to show error
-                if (lblFree != null) {
-                    lblFree.setText("SNMP Error");
-                }
+                LOG.log(Level.SEVERE, "Monitoring loop error", ex);
+                // Dispatch error update to EDT
+                SwingUtilities.invokeLater(() -> {
+                    if (lblFree != null) {
+                        lblFree.setText("SNMP Error");
+                        lblUsed.setText("SNMP Error");
+                    }
+                    if (lblName2 != null) {
+                        lblName2.setText("Error");
+                        lblFree2.setText("0");
+                        lblUsed2.setText("0");
+                    }
+                });
             } finally {
                 // Client will be closed on stop
             }
@@ -204,6 +222,7 @@ public class RouterMonitor {
 
     private void monitoringLoop() throws IOException {
         int maxPoints = 100; // limit chart points
+        int consecutiveErrors = 0;
 
         while (running) {
             try {
@@ -217,27 +236,30 @@ public class RouterMonitor {
                 series1min.addOrUpdate(timeCounter, cpu1min);
                 series5min.addOrUpdate(timeCounter, cpu5min);
 
-                // Update UI labels (first pool)
-                updateLabel(lblFree, String.valueOf(cpu5sec) + "%");
-                updateLabel(lblUsed, String.valueOf(cpu1min) + "%");
+                // Reset error counter on success
+                consecutiveErrors = 0;
+
+                // Update UI labels using EDT - dispatch asynchronously
+                SwingUtilities.invokeLater(() -> updateLabel(lblFree, String.valueOf(cpu5sec) + "%"));
+                SwingUtilities.invokeLater(() -> updateLabel(lblUsed, String.valueOf(cpu1min) + "%"));
 
                 // Get memory metrics for first pool
                 String memName = snmpClient.getMemoryName();
                 String memUsed = snmpClient.getMemoryUsed();
                 String memFree = snmpClient.getMemoryFree();
 
-                updateLabel(lblName, memName);
-                updateLabel(lblFree, memFree);
-                updateLabel(lblUsed, memUsed);
+                SwingUtilities.invokeLater(() -> updateLabel(lblName, memName != null ? memName : "N/A"));
+                SwingUtilities.invokeLater(() -> updateLabel(lblFree, memFree != null ? memFree : "0"));
+                SwingUtilities.invokeLater(() -> updateLabel(lblUsed, memUsed != null ? memUsed : "0"));
 
                 // Get memory metrics for second pool
                 String memName2 = snmpClient.getMemoryName2();
                 String memUsed2 = snmpClient.getMemoryUsed2();
                 String memFree2 = snmpClient.getMemoryFree2();
 
-                updateLabel(lblName2, memName2);
-                updateLabel(lblFree2, memFree2);
-                updateLabel(lblUsed2, memUsed2);
+                SwingUtilities.invokeLater(() -> updateLabel(lblName2, memName2 != null ? memName2 : "N/A"));
+                SwingUtilities.invokeLater(() -> updateLabel(lblFree2, memFree2 != null ? memFree2 : "0"));
+                SwingUtilities.invokeLater(() -> updateLabel(lblUsed2, memUsed2 != null ? memUsed2 : "0"));
 
                 timeCounter++;
 
@@ -253,8 +275,24 @@ public class RouterMonitor {
                 }
 
             } catch (IOException e) {
-                e.printStackTrace();
-                Thread.sleep(5000); // wait before retry
+                LOG.log(Level.WARNING, "IO error in monitoring loop", e);
+                consecutiveErrors++;
+                if (consecutiveErrors > 3) {
+                    // Too many errors, stop monitoring
+                    SwingUtilities.invokeLater(() -> showError("Lost connection after " + consecutiveErrors + " errors"));
+                    running = false;
+                }
+                try {
+                    Thread.sleep(5000); // wait before retry
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    LOG.log(Level.INFO, "Monitoring thread interrupted");
+                    break;
+                }
+            } catch (InterruptedException e) {
+                LOG.log(Level.INFO, "Monitoring loop interrupted normally");
+                Thread.currentThread().interrupt();
+                break;
             }
         }
     }
@@ -264,25 +302,43 @@ public class RouterMonitor {
         if (snmpClient != null) {
             try {
                 snmpClient.close();
+                LOG.info("SNMP client closed");
             } catch (IOException e) {
-                e.printStackTrace();
+                LOG.log(Level.WARNING, "Error closing SNMP client", e);
             }
             snmpClient = null;
         }
-        // Reset UI
-        updateLabel(lblName, "Ime");
-        updateLabel(lblFree, "0");
-        updateLabel(lblUsed, "0");
-        updateLabel(lblName2, "ime pool-a");
-        updateLabel(lblFree2, "0");
-        updateLabel(lblUsed2, "0");
+        // Reset UI on EDT
+        SwingUtilities.invokeLater(() -> {
+            updateLabel(lblName, "Ime");
+            updateLabel(lblFree, "0");
+            updateLabel(lblUsed, "0");
+            updateLabel(lblName2, "ime pool-a");
+            updateLabel(lblFree2, "0");
+            updateLabel(lblUsed2, "0");
+        });
         timeCounter = 0;
     }
 
-    // Simple UI update - in production use SwingUtilities.invokeLater
+    // Thread-safe UI update using EDT
     private void updateLabel(final JLabel label, final String text) {
-        if (label != null) {
-            label.setText(text);
+        if (label == null || label.isShowing() == false) {
+            return;
         }
+        // Use SwingUtilities to ensure we're on the EDT
+        SwingUtilities.invokeLater(() -> {
+            if (label != null) {
+                label.setText(text);
+            }
+        });
+    }
+
+    // Helper to show error messages in the UI
+    private void showError(final String message) {
+        SwingUtilities.invokeLater(() -> {
+            // Could show a JOptionPane or update a status label
+            System.err.println("Error: " + message);
+            // For now, just print to console; could add a status bar later
+        });
     }
 }
