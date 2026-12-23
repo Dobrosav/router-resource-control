@@ -3,7 +3,9 @@ package router.monitor;
 import com.ireasoning.protocol.snmp.*;
 import java.awt.EventQueue;
 import java.awt.Font;
+import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.util.Properties;
 import java.util.logging.Level;
@@ -81,13 +83,34 @@ public class RouterMonitor {
     }
 
     /**
-     * Loads configuration from config.properties file.
+     * Loads configuration: first the config.properties bundled in the jar,
+     * then (if present) ./config.properties from the working directory, which overrides it.
      * Sets global mock mode flag if snmp.mock=true.
      */
     private static void loadConfig() {
-        try (FileInputStream fis = new FileInputStream("src/router/monitor/config.properties")) {
-            Properties props = new Properties();
-            props.load(fis);
+        Properties props = new Properties();
+        try (InputStream in = RouterMonitor.class.getResourceAsStream("/config.properties")) {
+            if (in != null) {
+                props.load(in);
+            }
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "Could not read bundled config.properties", e);
+        }
+        File external = new File("config.properties");
+        if (external.isFile()) {
+            try (FileInputStream fis = new FileInputStream(external)) {
+                props.load(fis);
+                LOG.info("Loaded overrides from " + external.getAbsolutePath());
+            } catch (IOException e) {
+                LOG.log(Level.WARNING, "Could not read " + external.getAbsolutePath(), e);
+            }
+        }
+        if (props.isEmpty()) {
+            // no config found, use defaults (mock mode off)
+            LOG.warning("No config.properties found, using default SNMP mode");
+            return;
+        }
+        {
             String mockMode = props.getProperty("snmp.mock");
             if ("true".equalsIgnoreCase(mockMode)) {
                 SnmpClient.setMockMode(true);
@@ -96,9 +119,6 @@ public class RouterMonitor {
                 SnmpClient.setMockMode(false);
                 LOG.info("Mock mode disabled from config.properties");
             }
-        } catch (IOException e) {
-            // config.properties not found, use defaults (mock mode off)
-            LOG.log(Level.WARNING, "Could not load config.properties, using default SNMP mode", e);
         }
     }
 
