@@ -1,0 +1,288 @@
+package router.monitor;
+
+import com.ireasoning.protocol.snmp.*;
+import java.awt.EventQueue;
+
+import javax.swing.JFrame;
+import javax.swing.JTextField;
+import javax.swing.JPanel;
+import javax.swing.JLabel;
+import javax.swing.JTextPane;
+import java.awt.Label;
+import javax.swing.JButton;
+import java.awt.event.ActionListener;
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.awt.event.ActionEvent;
+import javax.swing.JTable;
+import javax.swing.JProgressBar;
+import javax.swing.SwingConstants;
+import java.awt.Color;
+import java.awt.Dimension;
+
+import org.jfree.*;
+import org.jfree.chart.ChartFactory;
+import org.jfree.chart.ChartPanel;
+import org.jfree.chart.JFreeChart;
+import org.jfree.chart.plot.PlotOrientation;
+import org.jfree.data.xy.XYSeries;
+import org.jfree.data.xy.XYSeriesCollection;
+import javax.swing.JTree;
+
+public class RouterMonitor {
+    // Refresh interval in seconds
+    private int refreshInterval = 5;
+
+    // UI components
+    private JFrame frame;
+    private JTextField ipField;
+    private JTextField intervalField;
+    private JLabel lblName;
+    private JLabel lblFree;
+    private JLabel lblUsed;
+    private JLabel lblName2;
+    private JLabel lblFree2;
+    private JLabel lblUsed2;
+
+    // Chart data
+    private XYSeries series5sec = new XYSeries("CPU 5sec");
+    private XYSeries series1min = new XYSeries("CPU 1min");
+    private XYSeries series5min = new XYSeries("CPU 5min");
+    private XYSeriesCollection dataset;
+    private JFreeChart chart;
+    private ChartPanel chartPanel;
+
+    // SNMP client instance
+    private SnmpClient snmpClient;
+    private boolean running = true;
+    private int timeCounter = 0;
+
+    public static void main(String[] args) {
+        EventQueue.invokeLater(() -> {
+            try {
+                RouterMonitor monitor = new RouterMonitor();
+                monitor.showFrame();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
+    }
+
+    public void showFrame() {
+        frame = new JFrame("Router Resource Monitor");
+        frame.setBounds(100, 100, 800, 600);
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.getContentPane().setLayout(null);
+
+        // IP field
+        ipField = new JTextField();
+        ipField.setBounds(180, 50, 150, 25);
+        frame.getContentPane().add(ipField);
+        ipField.setColumns(10);
+        ipField.setText("192.168.1.1"); // default for testing
+
+        // Interval field
+        intervalField = new JTextField("5");
+        intervalField.setBounds(380, 50, 80, 25);
+        frame.getContentPane().add(intervalField);
+        intervalField.setColumns(5);
+
+        JLabel lblIp = new JLabel("IP adresa:");
+        lblIp.setBounds(100, 52, 80, 18);
+        frame.getContentPane().add(lblIp);
+
+        JLabel lblInterval = new JLabel("Interval (s):");
+        lblInterval.setBounds(300, 52, 80, 18);
+        frame.getContentPane().add(lblInterval);
+
+        // Buttons
+        JButton btnStart = new JButton("Pokreni pratjenje");
+        btnStart.setBounds(180, 90, 150, 28);
+        btnStart.addActionListener(e -> startMonitoring());
+        frame.getContentPane().add(btnStart);
+
+        JButton btnStop = new JButton("Zaustavi");
+        btnStop.setBounds(380, 90, 100, 28);
+        btnStop.addActionListener(e -> stopMonitoring());
+        frame.getContentPane().add(btnStop);
+
+        // Labels for CPU/memory - first pool
+        lblName = new JLabel("Ime pool-a");
+        lblName.setBounds(130, 140, 120, 25);
+        frame.getContentPane().add(lblName);
+
+        lblFree = new JLabel("0");
+        lblFree.setBounds(260, 140, 80, 25);
+        frame.getContentPane().add(lblFree);
+
+        JLabel lblUsedLabel = new JLabel("Zauzeto:");
+        lblUsedLabel.setBounds(130, 170, 80, 18);
+        frame.getContentPane().add(lblUsedLabel);
+
+        JLabel lblUsedVal = new JLabel("0");
+        lblUsedVal.setBounds(260, 170, 80, 25);
+        frame.getContentPane().add(lblUsedVal);
+
+        // Labels for second memory pool
+        lblName2 = new JLabel("Ime pool-a 2");
+        lblName2.setBounds(130, 200, 120, 25);
+        frame.getContentPane().add(lblName2);
+
+        lblFree2 = new JLabel("0");
+        lblFree2.setBounds(260, 200, 80, 25);
+        frame.getContentPane().add(lblFree2);
+
+        JLabel lblUsedLabel2 = new JLabel("Zauzeto memorija:");
+        lblUsedLabel2.setBounds(130, 230, 120, 18);
+        frame.getContentPane().add(lblUsedLabel2);
+
+        JLabel lblUsedVal2 = new JLabel("0");
+        lblUsedVal2.setBounds(260, 230, 80, 25);
+        frame.getContentPane().add(lblUsedVal2);
+
+        // Chart
+        dataset = new XYSeriesCollection();
+        dataset.addSeries(series5sec);
+        dataset.addSeries(series1min);
+        dataset.addSeries(series5min);
+
+        chart = ChartFactory.createXYLineChart(
+                "CPU Utilization",
+                "Vreme (sekundi)",
+                "Vrednost (%)",
+                dataset,
+                PlotOrientation.VERTICAL,
+                true, true, false);
+
+        chartPanel = new ChartPanel(chart);
+        chartPanel.setBounds(20, 260, 760, 320);
+        chartPanel.setPreferredSize(new Dimension(760, 320));
+        chartPanel.setMouseWheelEnabled(true);
+        frame.getContentPane().add(chartPanel);
+
+        frame.setVisible(true);
+    }
+
+    private void startMonitoring() {
+        String ip = ipField.getText().trim();
+        try {
+            refreshInterval = Integer.parseInt(intervalField.getText().trim());
+            if (refreshInterval < 1) refreshInterval = 1;
+        } catch (NumberFormatException e) {
+            refreshInterval = 5;
+        }
+
+        if (ip.isEmpty()) {
+            ip = "192.168.1.1"; // default for demo
+        }
+
+        // Create SNMP client
+        try {
+            snmpClient = new SnmpClient(ip);
+        } catch (IOException e) {
+            e.printStackTrace();
+            return;
+        }
+
+        // Start monitoring thread
+        Thread monitorThread = new Thread(() -> {
+            try {
+                monitoringLoop();
+            } catch (IOException ex) {
+                ex.printStackTrace();
+                // Update UI to show error
+                if (lblFree != null) {
+                    lblFree.setText("SNMP Error");
+                }
+            } finally {
+                // Client will be closed on stop
+            }
+        });
+        monitorThread.setDaemon(true);
+        monitorThread.start();
+    }
+
+    private void monitoringLoop() throws IOException {
+        int maxPoints = 100; // limit chart points
+
+        while (running) {
+            try {
+                // Get CPU metrics
+                int cpu5sec = snmpClient.getCpu5sec();
+                int cpu1min = snmpClient.getCpu1min();
+                int cpu5min = snmpClient.getCpu5min();
+
+                // Add to chart series
+                series5sec.addOrUpdate(timeCounter, cpu5sec);
+                series1min.addOrUpdate(timeCounter, cpu1min);
+                series5min.addOrUpdate(timeCounter, cpu5min);
+
+                // Update UI labels (first pool)
+                updateLabel(lblFree, String.valueOf(cpu5sec) + "%");
+                updateLabel(lblUsed, String.valueOf(cpu1min) + "%");
+
+                // Get memory metrics for first pool
+                String memName = snmpClient.getMemoryName();
+                String memUsed = snmpClient.getMemoryUsed();
+                String memFree = snmpClient.getMemoryFree();
+
+                updateLabel(lblName, memName);
+                updateLabel(lblFree, memFree);
+                updateLabel(lblUsed, memUsed);
+
+                // Get memory metrics for second pool
+                String memName2 = snmpClient.getMemoryName2();
+                String memUsed2 = snmpClient.getMemoryUsed2();
+                String memFree2 = snmpClient.getMemoryFree2();
+
+                updateLabel(lblName2, memName2);
+                updateLabel(lblFree2, memFree2);
+                updateLabel(lblUsed2, memUsed2);
+
+                timeCounter++;
+
+                // Sleep until next refresh
+                Thread.sleep(refreshInterval * 1000);
+
+                // Keep chart limited
+                if (timeCounter > maxPoints) {
+                    series5sec.remove(0);
+                    series1min.remove(0);
+                    series5min.remove(0);
+                    timeCounter = maxPoints;
+                }
+
+            } catch (IOException e) {
+                e.printStackTrace();
+                Thread.sleep(5000); // wait before retry
+            }
+        }
+    }
+
+    private void stopMonitoring() {
+        running = false;
+        if (snmpClient != null) {
+            try {
+                snmpClient.close();
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+            snmpClient = null;
+        }
+        // Reset UI
+        updateLabel(lblName, "Ime");
+        updateLabel(lblFree, "0");
+        updateLabel(lblUsed, "0");
+        updateLabel(lblName2, "ime pool-a");
+        updateLabel(lblFree2, "0");
+        updateLabel(lblUsed2, "0");
+        timeCounter = 0;
+    }
+
+    // Simple UI update - in production use SwingUtilities.invokeLater
+    private void updateLabel(final JLabel label, final String text) {
+        if (label != null) {
+            label.setText(text);
+        }
+    }
+}
