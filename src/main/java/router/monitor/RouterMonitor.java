@@ -1,7 +1,12 @@
 package router.monitor;
 
+import java.awt.BorderLayout;
 import java.awt.EventQueue;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -10,6 +15,7 @@ import java.util.Properties;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import javax.swing.BorderFactory;
 import javax.swing.JFrame;
 import javax.swing.JTextField;
 import javax.swing.JPanel;
@@ -32,6 +38,7 @@ import org.jfree.chart.JFreeChart;
 import org.jfree.chart.plot.PlotOrientation;
 import org.jfree.data.xy.XYSeries;
 import org.jfree.data.xy.XYSeriesCollection;
+import org.snmp4j.mp.SnmpConstants;
 import javax.swing.JTree;
 
 public class RouterMonitor {
@@ -40,10 +47,21 @@ public class RouterMonitor {
     // Refresh interval in seconds
     private int refreshInterval = 5;
 
+    // SNMP connection settings loaded from config.properties
+    private static String snmpCommunity = "si2019";
+    private static int snmpPort = SnmpConfig.DEFAULT_PORT;
+    private static int snmpVersion = SnmpConfig.DEFAULT_VERSION;
+
+    static String getSnmpCommunity() { return snmpCommunity; }
+    static int getSnmpPort() { return snmpPort; }
+    static int getSnmpVersion() { return snmpVersion; }
+
     // UI components
     private JFrame frame;
     private JTextField ipField;
     private JTextField intervalField;
+    private JButton btnStart;
+    private JButton btnStop;
     private JLabel lblName;
     private JLabel lblFree;
     private JLabel lblUsed;
@@ -52,16 +70,17 @@ public class RouterMonitor {
     private JLabel lblUsed2;
 
     // Chart data
-    private XYSeries series5sec = new XYSeries("CPU 5sec");
-    private XYSeries series1min = new XYSeries("CPU 1min");
-    private XYSeries series5min = new XYSeries("CPU 5min");
+    private XYSeries series5sec = new XYSeries("CPU 5sec", true, false);
+    private XYSeries series1min = new XYSeries("CPU 1min", true, false);
+    private XYSeries series5min = new XYSeries("CPU 5min", true, false);
     private XYSeriesCollection dataset;
     private JFreeChart chart;
     private ChartPanel chartPanel;
 
     // SNMP client instance
     private SnmpClient snmpClient;
-    private boolean running = true;
+    private Thread monitorThread;
+    private volatile boolean running = false;
     private int timeCounter = 0;
 
     public static void main(String[] args) {
@@ -96,6 +115,10 @@ public class RouterMonitor {
      * @return the merged properties (empty if no config was found)
      */
     static Properties loadConfig(File external) {
+        snmpCommunity = "si2019";
+        snmpPort = SnmpConfig.DEFAULT_PORT;
+        snmpVersion = SnmpConfig.DEFAULT_VERSION;
+
         Properties props = new Properties();
         try (InputStream in = RouterMonitor.class.getResourceAsStream("/config.properties")) {
             if (in != null) {
@@ -117,6 +140,36 @@ public class RouterMonitor {
             LOG.warning("No config.properties found, using default SNMP mode");
             return props;
         }
+        String community = props.getProperty("snmp.community");
+        if (community != null && !community.isBlank()) {
+            snmpCommunity = community.trim();
+        }
+        String portProp = props.getProperty("snmp.port");
+        if (portProp != null && !portProp.isBlank()) {
+            try {
+                int parsedPort = Integer.parseInt(portProp.trim());
+                if (parsedPort >= 1 && parsedPort <= 65535) {
+                    snmpPort = parsedPort;
+                } else {
+                    LOG.warning("Invalid snmp.port out of range: " + portProp + ", using default " + snmpPort);
+                }
+            } catch (NumberFormatException e) {
+                LOG.warning("Invalid snmp.port value: " + portProp + ", using default " + snmpPort);
+            }
+        }
+        String versionProp = props.getProperty("snmp.version");
+        if (versionProp != null && !versionProp.isBlank()) {
+            String v = versionProp.trim();
+            if ("1".equals(v)) {
+                snmpVersion = SnmpConstants.version1;
+            } else if ("2c".equalsIgnoreCase(v)) {
+                snmpVersion = SnmpConstants.version2c;
+            } else {
+                LOG.warning("Unsupported snmp.version: " + versionProp + ", using default SNMPv2c");
+                snmpVersion = SnmpConfig.DEFAULT_VERSION;
+            }
+        }
+
         String mockMode = props.getProperty("snmp.mock");
         if ("true".equalsIgnoreCase(mockMode != null ? mockMode.trim() : null)) {
             SnmpClient.setMockMode(true);
@@ -134,77 +187,84 @@ public class RouterMonitor {
             title += " [MOCK MODE]";
         }
         frame = new JFrame(title);
-        frame.setBounds(100, 100, 800, 600);
+        frame.setSize(800, 610);
+        frame.setMinimumSize(new Dimension(680, 460));
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.getContentPane().setLayout(null);
 
-        // IP field
-        ipField = new JTextField();
-        ipField.setBounds(180, 50, 150, 25);
-        frame.getContentPane().add(ipField);
-        ipField.setColumns(10);
-        ipField.setText("192.168.1.1"); // default for testing
+        JPanel root = new JPanel(new BorderLayout(0, 10));
+        root.setBorder(BorderFactory.createEmptyBorder(12, 16, 16, 16));
+        frame.setContentPane(root);
 
-        // Interval field
-        intervalField = new JTextField("5");
-        intervalField.setBounds(380, 50, 80, 25);
-        frame.getContentPane().add(intervalField);
-        intervalField.setColumns(5);
+        JPanel topPanel = new JPanel(new BorderLayout(0, 8));
 
-        JLabel lblIp = new JLabel("IP adresa:");
-        lblIp.setBounds(100, 52, 80, 18);
-        frame.getContentPane().add(lblIp);
+        // Controls row
+        JPanel controlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        controlsPanel.add(new JLabel("IP adresa:"));
 
-        JLabel lblInterval = new JLabel("Interval (s):");
-        lblInterval.setBounds(300, 52, 80, 18);
-        frame.getContentPane().add(lblInterval);
+        ipField = new JTextField("192.168.1.1", 14);
+        controlsPanel.add(ipField);
 
-        // Buttons
-        JButton btnStart = new JButton("Pokreni pratjenje");
-        btnStart.setBounds(180, 90, 150, 28);
+        controlsPanel.add(new JLabel("Interval (s):"));
+
+        intervalField = new JTextField("5", 4);
+        controlsPanel.add(intervalField);
+
+        btnStart = new JButton("Pokreni praćenje");
         btnStart.addActionListener(e -> startMonitoring());
-        frame.getContentPane().add(btnStart);
+        controlsPanel.add(btnStart);
 
-        JButton btnStop = new JButton("Zaustavi");
-        btnStop.setBounds(380, 90, 100, 28);
+        btnStop = new JButton("Zaustavi");
+        btnStop.setEnabled(false);
         btnStop.addActionListener(e -> stopMonitoring());
-        frame.getContentPane().add(btnStop);
+        controlsPanel.add(btnStop);
 
-        // Labels for CPU/memory - first pool
+        topPanel.add(controlsPanel, BorderLayout.NORTH);
+
+        // Memory pools panel (2 rows x 5 columns, left-aligned)
+        JPanel memoryPanel = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.anchor = GridBagConstraints.WEST;
+        gbc.insets = new Insets(4, 4, 4, 14);
+
         lblName = new JLabel("Ime pool-a");
-        lblName.setBounds(130, 140, 120, 25);
-        frame.getContentPane().add(lblName);
-
+        lblName.setPreferredSize(new Dimension(130, 22));
         lblFree = new JLabel("0");
-        lblFree.setBounds(260, 140, 80, 25);
-        frame.getContentPane().add(lblFree);
+        lblFree.setPreferredSize(new Dimension(110, 22));
+        lblUsed = new JLabel("0");
+        lblUsed.setPreferredSize(new Dimension(110, 22));
 
-        JLabel lblUsedLabel = new JLabel("Zauzeto:");
-        lblUsedLabel.setBounds(130, 170, 80, 18);
-        frame.getContentPane().add(lblUsedLabel);
-
-        JLabel lblUsedVal = new JLabel("0");
-        lblUsedVal.setBounds(260, 170, 80, 25);
-        frame.getContentPane().add(lblUsedVal);
-
-        // Labels for second memory pool
         lblName2 = new JLabel("Ime pool-a 2");
-        lblName2.setBounds(130, 200, 120, 25);
-        frame.getContentPane().add(lblName2);
-
+        lblName2.setPreferredSize(new Dimension(130, 22));
         lblFree2 = new JLabel("0");
-        lblFree2.setBounds(260, 200, 80, 25);
-        frame.getContentPane().add(lblFree2);
+        lblFree2.setPreferredSize(new Dimension(110, 22));
+        lblUsed2 = new JLabel("0");
+        lblUsed2.setPreferredSize(new Dimension(110, 22));
 
-        JLabel lblUsedLabel2 = new JLabel("Zauzeto memorija:");
-        lblUsedLabel2.setBounds(130, 230, 120, 18);
-        frame.getContentPane().add(lblUsedLabel2);
+        gbc.gridy = 0;
+        gbc.gridx = 0; memoryPanel.add(lblName, gbc);
+        gbc.gridx = 1; memoryPanel.add(new JLabel("Slobodno:"), gbc);
+        gbc.gridx = 2; memoryPanel.add(lblFree, gbc);
+        gbc.gridx = 3; memoryPanel.add(new JLabel("Zauzeto:"), gbc);
+        gbc.gridx = 4; memoryPanel.add(lblUsed, gbc);
 
-        JLabel lblUsedVal2 = new JLabel("0");
-        lblUsedVal2.setBounds(260, 230, 80, 25);
-        frame.getContentPane().add(lblUsedVal2);
+        gbc.gridy = 1;
+        gbc.gridx = 0; memoryPanel.add(lblName2, gbc);
+        gbc.gridx = 1; memoryPanel.add(new JLabel("Slobodno:"), gbc);
+        gbc.gridx = 2; memoryPanel.add(lblFree2, gbc);
+        gbc.gridx = 3; memoryPanel.add(new JLabel("Zauzeto:"), gbc);
+        gbc.gridx = 4; memoryPanel.add(lblUsed2, gbc);
+
+        JPanel memoryWrapper = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        memoryWrapper.add(memoryPanel);
+        topPanel.add(memoryWrapper, BorderLayout.CENTER);
+
+        root.add(topPanel, BorderLayout.NORTH);
 
         // Chart
+        series5sec.setMaximumItemCount(100);
+        series1min.setMaximumItemCount(100);
+        series5min.setMaximumItemCount(100);
+
         dataset = new XYSeriesCollection();
         dataset.addSeries(series5sec);
         dataset.addSeries(series1min);
@@ -219,15 +279,18 @@ public class RouterMonitor {
                 true, true, false);
 
         chartPanel = new ChartPanel(chart);
-        chartPanel.setBounds(20, 260, 760, 320);
-        chartPanel.setPreferredSize(new Dimension(760, 320));
         chartPanel.setMouseWheelEnabled(true);
-        frame.getContentPane().add(chartPanel);
+        root.add(chartPanel, BorderLayout.CENTER);
 
+        frame.setLocationRelativeTo(null);
         frame.setVisible(true);
     }
 
     private void startMonitoring() {
+        if (running || (monitorThread != null && monitorThread.isAlive())) {
+            stopMonitoring();
+        }
+
         String ip = ipField.getText().trim();
         try {
             refreshInterval = Integer.parseInt(intervalField.getText().trim());
@@ -242,94 +305,94 @@ public class RouterMonitor {
             showError("No IP address set, using default");
         }
 
+        // Clear previous chart data and reset counter
+        series5sec.clear();
+        series1min.clear();
+        series5min.clear();
+        timeCounter = 0;
+
         // Create SNMP client
+        final SnmpClient client;
         try {
-            snmpClient = new SnmpClient(ip);
-            LOG.info("SNMP client created for IP: " + ip);
+            client = new SnmpClient(ip, snmpCommunity, snmpPort, snmpVersion);
+            this.snmpClient = client;
+            LOG.info("SNMP client created for " + ip + ":" + snmpPort);
         } catch (IOException e) {
             LOG.log(Level.SEVERE, "Failed to create SNMP client for IP: " + ip, e);
             showError("Cannot connect to SNMP device: " + e.getMessage());
             return;
         }
 
+        running = true;
+        if (btnStart != null) btnStart.setEnabled(false);
+        if (btnStop != null) btnStop.setEnabled(true);
+
         // Start monitoring thread
-        Thread monitorThread = new Thread(() -> {
+        monitorThread = new Thread(() -> {
             try {
-                monitoringLoop();
+                monitoringLoop(client);
             } catch (IOException ex) {
                 LOG.log(Level.SEVERE, "Monitoring loop error", ex);
                 SwingUtilities.invokeLater(() -> {
-                    if (lblFree != null) {
-                        lblFree.setText("SNMP Error");
-                        lblUsed.setText("SNMP Error");
-                    }
-                    if (lblName2 != null) {
-                        lblName2.setText("Error");
-                        lblFree2.setText("0");
-                        lblUsed2.setText("0");
-                    }
+                    updateLabel(lblFree, "SNMP Error");
+                    updateLabel(lblUsed, "SNMP Error");
+                    updateLabel(lblName2, "Error");
+                    updateLabel(lblFree2, "0");
+                    updateLabel(lblUsed2, "0");
                 });
             } finally {
-                // Client will be closed on stop
+                SwingUtilities.invokeLater(() -> {
+                    if (!running) {
+                        if (btnStart != null) btnStart.setEnabled(true);
+                        if (btnStop != null) btnStop.setEnabled(false);
+                    }
+                });
             }
         });
         monitorThread.setDaemon(true);
         monitorThread.start();
     }
 
-    private void monitoringLoop() throws IOException {
-        int maxPoints = 100; // limit chart points
+    private void monitoringLoop(SnmpClient client) throws IOException {
         int consecutiveErrors = 0;
 
         while (running) {
             try {
                 // Get CPU metrics
-                int cpu5sec = snmpClient.getCpu5sec();
-                int cpu1min = snmpClient.getCpu1min();
-                int cpu5min = snmpClient.getCpu5min();
+                int cpu5sec = client.getCpu5sec();
+                int cpu1min = client.getCpu1min();
+                int cpu5min = client.getCpu5min();
 
-                // Add to chart series
-                series5sec.addOrUpdate(timeCounter, cpu5sec);
-                series1min.addOrUpdate(timeCounter, cpu1min);
-                series5min.addOrUpdate(timeCounter, cpu5min);
+                // Get memory metrics for first pool
+                String memName = client.getMemoryName();
+                String memUsed = client.getMemoryUsed();
+                String memFree = client.getMemoryFree();
+
+                // Get memory metrics for second pool
+                String memName2 = client.getMemoryName2();
+                String memUsed2 = client.getMemoryUsed2();
+                String memFree2 = client.getMemoryFree2();
 
                 // Reset error counter on success
                 consecutiveErrors = 0;
 
-                // Update UI labels using EDT - dispatch asynchronously
-                SwingUtilities.invokeLater(() -> updateLabel(lblFree, String.valueOf(cpu5sec) + "%"));
-                SwingUtilities.invokeLater(() -> updateLabel(lblUsed, String.valueOf(cpu1min) + "%"));
+                final int x = timeCounter++;
+                SwingUtilities.invokeLater(() -> {
+                    series5sec.addOrUpdate(x, cpu5sec);
+                    series1min.addOrUpdate(x, cpu1min);
+                    series5min.addOrUpdate(x, cpu5min);
 
-                // Get memory metrics for first pool
-                String memName = snmpClient.getMemoryName();
-                String memUsed = snmpClient.getMemoryUsed();
-                String memFree = snmpClient.getMemoryFree();
+                    updateLabel(lblName, memName != null ? memName : "N/A");
+                    updateLabel(lblFree, memFree != null ? memFree : "0");
+                    updateLabel(lblUsed, memUsed != null ? memUsed : "0");
 
-                SwingUtilities.invokeLater(() -> updateLabel(lblName, memName != null ? memName : "N/A"));
-                SwingUtilities.invokeLater(() -> updateLabel(lblFree, memFree != null ? memFree : "0"));
-                SwingUtilities.invokeLater(() -> updateLabel(lblUsed, memUsed != null ? memUsed : "0"));
-
-                // Get memory metrics for second pool
-                String memName2 = snmpClient.getMemoryName2();
-                String memUsed2 = snmpClient.getMemoryUsed2();
-                String memFree2 = snmpClient.getMemoryFree2();
-
-                SwingUtilities.invokeLater(() -> updateLabel(lblName2, memName2 != null ? memName2 : "N/A"));
-                SwingUtilities.invokeLater(() -> updateLabel(lblFree2, memFree2 != null ? memFree2 : "0"));
-                SwingUtilities.invokeLater(() -> updateLabel(lblUsed2, memUsed2 != null ? memUsed2 : "0"));
-
-                timeCounter++;
+                    updateLabel(lblName2, memName2 != null ? memName2 : "N/A");
+                    updateLabel(lblFree2, memFree2 != null ? memFree2 : "0");
+                    updateLabel(lblUsed2, memUsed2 != null ? memUsed2 : "0");
+                });
 
                 // Sleep until next refresh
-                Thread.sleep(refreshInterval * 1000);
-
-                // Keep chart limited
-                if (timeCounter > maxPoints) {
-                    series5sec.remove(0);
-                    series1min.remove(0);
-                    series5min.remove(0);
-                    timeCounter = maxPoints;
-                }
+                Thread.sleep(refreshInterval * 1000L);
 
             } catch (IOException e) {
                 LOG.log(Level.WARNING, "IO error in monitoring loop", e);
@@ -357,33 +420,37 @@ public class RouterMonitor {
 
     private void stopMonitoring() {
         running = false;
+        if (monitorThread != null) {
+            monitorThread.interrupt();
+            monitorThread = null;
+        }
         if (snmpClient != null) {
             snmpClient.close();
             snmpClient = null;
         }
-        // Reset UI on EDT
+        // Reset UI on EDT (keep chart visible until next start)
         SwingUtilities.invokeLater(() -> {
-            updateLabel(lblName, "Ime");
+            if (btnStart != null) btnStart.setEnabled(true);
+            if (btnStop != null) btnStop.setEnabled(false);
+            updateLabel(lblName, "Ime pool-a");
             updateLabel(lblFree, "0");
             updateLabel(lblUsed, "0");
-            updateLabel(lblName2, "ime pool-a");
+            updateLabel(lblName2, "Ime pool-a 2");
             updateLabel(lblFree2, "0");
             updateLabel(lblUsed2, "0");
         });
-        timeCounter = 0;
     }
 
     // Thread-safe UI update using EDT
     private void updateLabel(final JLabel label, final String text) {
-        if (label == null || label.isShowing() == false) {
+        if (label == null) {
             return;
         }
-        // Use SwingUtilities to ensure we're on the EDT
-        SwingUtilities.invokeLater(() -> {
-            if (label != null) {
-                label.setText(text);
-            }
-        });
+        if (SwingUtilities.isEventDispatchThread()) {
+            label.setText(text);
+        } else {
+            SwingUtilities.invokeLater(() -> label.setText(text));
+        }
     }
 
     // Helper to show error messages in the UI

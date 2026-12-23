@@ -12,6 +12,7 @@ import java.util.Properties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.snmp4j.mp.SnmpConstants;
 
 /**
  * Tests for loading config.properties (bundled resource + optional external override).
@@ -33,6 +34,9 @@ class RouterMonitorConfigTest {
         assertEquals("true", props.getProperty("snmp.mock"));
         assertEquals("si2019", props.getProperty("snmp.community"));
         assertEquals("161", props.getProperty("snmp.port"));
+        assertEquals("si2019", RouterMonitor.getSnmpCommunity());
+        assertEquals(161, RouterMonitor.getSnmpPort());
+        assertEquals(SnmpConstants.version2c, RouterMonitor.getSnmpVersion());
         assertTrue(SnmpClient.isMockMode());
     }
 
@@ -53,14 +57,15 @@ class RouterMonitorConfigTest {
 
     @Test
     void externalFileOverridesBundledValues() throws Exception {
-        File external = writeConfig("snmp.mock=false\nsnmp.community=private\n");
+        File external = writeConfig("snmp.mock=false\nsnmp.community=private\nsnmp.port=1161\nsnmp.version=1\n");
 
         Properties props = RouterMonitor.loadConfig(external);
 
         assertFalse(SnmpClient.isMockMode());
         assertEquals("private", props.getProperty("snmp.community"));
-        // values not present in the override still come from the bundled config
-        assertEquals("161", props.getProperty("snmp.port"));
+        assertEquals("private", RouterMonitor.getSnmpCommunity());
+        assertEquals(1161, RouterMonitor.getSnmpPort());
+        assertEquals(SnmpConstants.version1, RouterMonitor.getSnmpVersion());
     }
 
     @Test
