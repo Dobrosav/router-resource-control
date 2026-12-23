@@ -3,6 +3,9 @@ package router.monitor;
 import com.ireasoning.protocol.snmp.*;
 import java.awt.EventQueue;
 import java.awt.Font;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.util.Properties;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -62,6 +65,9 @@ public class RouterMonitor {
     private int timeCounter = 0;
 
     public static void main(String[] args) {
+        // Load configuration
+        loadConfig();
+
         // Run UI creation on the Event Dispatch Thread
         EventQueue.invokeLater(() -> {
             try {
@@ -74,8 +80,34 @@ public class RouterMonitor {
         });
     }
 
+    /**
+     * Loads configuration from config.properties file.
+     * Sets global mock mode flag if snmp.mock=true.
+     */
+    private static void loadConfig() {
+        try (FileInputStream fis = new FileInputStream("src/router/monitor/config.properties")) {
+            Properties props = new Properties();
+            props.load(fis);
+            String mockMode = props.getProperty("snmp.mock");
+            if ("true".equalsIgnoreCase(mockMode)) {
+                SnmpClient.setMockMode(true);
+                LOG.info("Mock mode enabled from config.properties");
+            } else {
+                SnmpClient.setMockMode(false);
+                LOG.info("Mock mode disabled from config.properties");
+            }
+        } catch (IOException e) {
+            // config.properties not found, use defaults (mock mode off)
+            LOG.log(Level.WARNING, "Could not load config.properties, using default SNMP mode", e);
+        }
+    }
+
     public void showFrame() {
-        frame = new JFrame("Router Resource Monitor");
+        String title = "Router Resource Monitor";
+        if (SnmpClient.isMockMode()) {
+            title += " [MOCK MODE]";
+        }
+        frame = new JFrame(title);
         frame.setBounds(100, 100, 800, 600);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.getContentPane().setLayout(null);

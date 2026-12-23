@@ -24,6 +24,9 @@ public class SnmpConfig {
     // Refresh interval in seconds
     public static final int DEFAULT_REFRESH_INTERVAL = 5;
 
+    // Mock mode setting
+    public static final boolean SNMP_MOCK_DEFAULT = true;
+
     // Load from properties file (can be extended)
     public static String getOid5sec() { return OID_5SEC; }
     public static String getOid1min() { return OID_1MIN; }
