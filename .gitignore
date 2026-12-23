@@ -1,0 +1,34 @@
+# Compiled class files
+*.class
+
+# Bin directory
+bin/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build outputs
+target/
+out/
+build/
+dist/
+
+# Logs
+*.log
+
+# JAR files
+*.jar
+!repo/**/*.jar
+
+# Eclipse files (project is imported as Maven project)
+.classpath
+.project
+.settings/
