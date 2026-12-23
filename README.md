@@ -12,7 +12,6 @@ This project monitors and controls router resources (CPU utilization and memory 
 Router-Resource-control/
 ├── .gitignore              # Ignores bin/, .class, IDE files
 ├── pom.xml                 # Maven build configuration
-├── repo/                   # In-project Maven repo with ireasoning-snmp (not on Maven Central)
 ├── src/
 │   ├── main/
 │   │   ├── java/router/monitor/
@@ -59,7 +58,7 @@ Router-Resource-control/
 
 ### ✅ Build System
 - **Maven** build with `pom.xml`
-- JFreeChart/JCommon are downloaded from Maven Central; ireasoning-snmp comes from `repo/`
+- All dependencies (SNMP4J and JFreeChart/JCommon) are downloaded from Maven Central
 - Maven Shade Plugin creates a runnable JAR with all libraries included
 
 ## Prerequisites
@@ -67,9 +66,9 @@ Router-Resource-control/
 - Java 21
 - Maven 3.x
 
-All libraries are resolved by Maven — nothing has to be downloaded manually:
-- `org.jfree:jfreechart:1.0.19` and `org.jfree:jcommon:1.0.23` - from Maven Central
-- `com.ireasoning:ireasoning-snmp:1.0` - from the in-project `repo/` folder
+All libraries are resolved automatically from Maven Central — nothing has to be downloaded manually:
+- `org.snmp4j:snmp4j:3.13.2` (Apache 2.0) - SNMP protocol library
+- `org.jfree:jfreechart:1.0.19` and `org.jfree:jcommon:1.0.23` - Charting library
 
 In Eclipse/IntelliJ, import the project as a **Maven project**.
 
@@ -126,7 +125,7 @@ Run the JUnit 5 unit tests (no router or display required):
 mvn test
 ```
 
-Covers SNMP response parsing, mock mode invariants, OID configuration, and `config.properties` loading/overrides.
+Covers SNMP response parsing, mock mode invariants, OID configuration, `config.properties` loading/overrides, and a localhost SNMPv2c integration test using SNMP4J.
 
 ## Development
 

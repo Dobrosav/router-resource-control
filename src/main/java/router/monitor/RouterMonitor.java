@@ -1,6 +1,5 @@
 package router.monitor;
 
-import com.ireasoning.protocol.snmp.*;
 import java.awt.EventQueue;
 import java.awt.Font;
 import java.io.File;
@@ -19,7 +18,6 @@ import javax.swing.JTextPane;
 import java.awt.Label;
 import javax.swing.JButton;
 import java.awt.event.ActionListener;
-import java.io.IOException;
 import javax.swing.SwingUtilities;
 import javax.swing.JTable;
 import javax.swing.JProgressBar;

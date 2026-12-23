@@ -1,6 +1,6 @@
 package router.monitor;
 
-import com.ireasoning.protocol.snmp.SnmpConst;
+import org.snmp4j.mp.SnmpConstants;
 
 /**
  * Holds SNMP configuration parameters.
@@ -21,7 +21,7 @@ public class SnmpConfig {
     // SNMP connection defaults
     public static final String DEFAULT_COMMUNITY = "public";
     public static final int DEFAULT_PORT = 161;
-    public static final int DEFAULT_VERSION = SnmpConst.SNMPV2;
+    public static final int DEFAULT_VERSION = SnmpConstants.version2c;
 
     // Refresh interval in seconds
     public static final int DEFAULT_REFRESH_INTERVAL = 5;
