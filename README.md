@@ -13,13 +13,15 @@ Router-Resource-control/
 ├── .gitignore              # Ignores bin/, .class, IDE files
 ├── pom.xml                 # Maven build configuration
 ├── repo/                   # In-project Maven repo with ireasoning-snmp (not on Maven Central)
-├── src/main/
-│   ├── java/router/monitor/
-│   │   ├── RouterMonitor.java      # Main UI + monitoring thread
-│   │   ├── SnmpClient.java         # SNMP operations + mock mode
-│   │   └── SnmpConfig.java         # OID constants
-│   └── resources/
-│       └── config.properties       # Configuration (snmp.mock=true by default), bundled in the jar
+├── src/
+│   ├── main/
+│   │   ├── java/router/monitor/
+│   │   │   ├── RouterMonitor.java      # Main UI + monitoring thread
+│   │   │   ├── SnmpClient.java         # SNMP operations + mock mode
+│   │   │   └── SnmpConfig.java         # OID constants
+│   │   └── resources/
+│   │       └── config.properties       # Configuration (snmp.mock=true by default), bundled in the jar
+│   └── test/java/router/monitor/       # JUnit 5 unit tests
 └── README.md
 ```
 
@@ -51,7 +53,7 @@ Router-Resource-control/
   - `snmp.community` - SNMP community string
   - `snmp.port` - SNMP port (default 161)
   - `snmp.version` - SNMP version (default 2c)
-  - All 8 OIDs for CPU and memory monitoring
+  - All 9 OIDs for CPU and memory monitoring
   - `refresh.interval.default` - default refresh interval in seconds
   - `target.ip.default` - default target IP
 
@@ -59,7 +61,6 @@ Router-Resource-control/
 - **Maven** build with `pom.xml`
 - JFreeChart/JCommon are downloaded from Maven Central; ireasoning-snmp comes from `repo/`
 - Maven Shade Plugin creates a runnable JAR with all libraries included
-- `snmp.mock` property controls mock mode
 
 ## Prerequisites
 
@@ -76,8 +77,7 @@ In Eclipse/IntelliJ, import the project as a **Maven project**.
 
 ### Via Maven
 ```bash
-cd /home/dobri/projekti/Router-Resource-control
-mvn clean package -DskipTests
+mvn clean package
 java -jar target/router-resource-control-1.0-SNAPSHOT.jar
 ```
 
@@ -119,28 +119,22 @@ target.ip.default=
 snmp.mock=true
 ```
 
-## Git History
+## Testing
 
-The project has 8 commits documenting all refactoring changes:
+Run the JUnit 5 unit tests (no router or display required):
+```bash
+mvn test
 ```
-626ec19 Add Maven build configuration with mock mode property
-bc2540a Add mock/simulation mode for SNMP client testing
-fadd3d7 Refactor: add SwingUtilities for thread safety, update classpath, improve error handling and logging
-698fade Refactor: rename class, extract SNMP logic, add config, new package structure
-2ebecdb Add .gitignore and remove compiled class files from tracking
-7cb3914 Update README.md
-dfb19d0 Update README.md
-6468d00 final commit
-f02ee1d Initial commit
-```
+
+Covers SNMP response parsing, mock mode invariants, OID configuration, and `config.properties` loading/overrides.
 
 ## Development
 
 ### Adding New Features
 1. Edit the relevant Java source file in `src/main/java/router/monitor/`
-2. Update `config.properties` if adding new settings
-3. Run `mvn compile` to verify compilation
-4. Run `mvn clean package -DskipTests` to build the JAR
+2. Update `src/main/resources/config.properties` if adding new settings
+3. Run `mvn test` to verify compilation and unit tests
+4. Run `mvn clean package` to build the runnable JAR
 
 ### Mock Mode Testing
 - With `snmp.mock=true`, the application works without any SNMP router

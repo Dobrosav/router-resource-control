@@ -14,11 +14,7 @@
 
     <properties>
         <java.version>21</java.version>
-        <snmp.community>si2019</snmp.community>
-        <snmp.port>161</snmp.port>
-        <snmp.version>2c</snmp.version>
-        <!-- Mock mode: true = simulate SNMP values, false = use real SNMP requests -->
-        <snmp.mock>true</snmp.mock>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
     <repositories>
@@ -37,7 +33,6 @@
         </dependency>
 
         <!-- JFreeChart for charts -->
-        <!-- Available in Maven local repo: /home/user/.m2/repository/org/jfree/jfreechart/1.0.19/jfreechart-1.0.19.jar -->
         <dependency>
             <groupId>org.jfree</groupId>
             <artifactId>jfreechart</artifactId>
@@ -59,7 +54,6 @@
     </dependencies>
 
     <build>
-        <sourceDirectory>src/main/java</sourceDirectory>
         <plugins>
             <!-- Maven Compiler Plugin -->
             <plugin>
